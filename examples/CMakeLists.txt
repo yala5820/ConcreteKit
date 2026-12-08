@@ -1,0 +1,3 @@
+add_executable(concrete_sdk_info sdk_info.cpp)
+target_link_libraries(concrete_sdk_info PRIVATE ConcreteKit::runtime)
+concrete_compiler_flags(concrete_sdk_info)

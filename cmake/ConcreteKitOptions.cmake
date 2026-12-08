@@ -1,0 +1,11 @@
+option(CONCRETE_BUILD_TESTS "Build offline tests and register them with CTest" ON)
+option(CONCRETE_BUILD_EXAMPLES "Build SDK examples" ON)
+option(CONCRETE_BUILD_RUNTIME_PIPELINE "Build and install the optional runtime pipeline" ON)
+option(CONCRETE_ENABLE_ASAN "Enable AddressSanitizer" OFF)
+option(CONCRETE_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+option(CONCRETE_WARNINGS_AS_ERRORS "Treat warnings in ConcreteKit builds as errors" OFF)
+option(CONCRETE_ENABLE_LLAMA_CPP "Reserve in-process llama.cpp integration (Phase 3)" OFF)
+
+if(CONCRETE_ENABLE_ASAN AND CONCRETE_ENABLE_TSAN)
+    message(FATAL_ERROR "CONCRETE_ENABLE_ASAN and CONCRETE_ENABLE_TSAN are mutually exclusive")
+endif()

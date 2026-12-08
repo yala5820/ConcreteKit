@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.20)
+project(ConcreteKit LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(GNUInstallDirs)
+include(cmake/ConcreteKitOptions.cmake)
+include(cmake/ConcreteKitCompilerFlags.cmake)
+
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+
+# Use the same component names for add_subdirectory and installed packages.
+function(concrete_export_component name visibility headers)
+    set(target concrete_${name})
+    set(installed_headers "${CMAKE_INSTALL_INCLUDEDIR}/ConcreteKit/${name}")
+    add_library(ConcreteKit::${name} ALIAS ${target})
+    set_target_properties(${target} PROPERTIES EXPORT_NAME ${name})
+    target_include_directories(${target} ${visibility}
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${headers}>"
+        "$<INSTALL_INTERFACE:${installed_headers}>")
+    install(TARGETS ${target} EXPORT ConcreteKitTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(DIRECTORY "${headers}/" DESTINATION "${installed_headers}"
+        FILES_MATCHING PATTERN "*.hpp")
+endfunction()
+
+add_library(concrete_contracts INTERFACE)
+target_compile_features(concrete_contracts INTERFACE cxx_std_17)
+concrete_export_component(contracts INTERFACE contracts/include)
+
+add_library(concrete_runtime STATIC runtime/runtime_info.cpp)
+target_link_libraries(concrete_runtime PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
+set_target_properties(concrete_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_runtime)
+concrete_export_component(runtime PUBLIC runtime/include)
+
+if(CONCRETE_BUILD_RUNTIME_PIPELINE)
+    add_library(concrete_runtime_pipeline STATIC runtime/pipeline/pipeline_info.cpp)
+    target_link_libraries(concrete_runtime_pipeline PUBLIC ConcreteKit::contracts)
+    set_target_properties(concrete_runtime_pipeline PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    concrete_compiler_flags(concrete_runtime_pipeline)
+    concrete_export_component(runtime_pipeline PUBLIC runtime/pipeline/include)
+endif()
+
+add_library(concrete_api INTERFACE)
+target_link_libraries(concrete_api INTERFACE ConcreteKit::contracts)
+concrete_export_component(api INTERFACE api/include)
+
+set(concrete_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ConcreteKit")
+install(EXPORT ConcreteKitTargets NAMESPACE ConcreteKit:: DESTINATION "${concrete_package_dir}")
+install(FILES cmake/ConcreteKitConfig.cmake DESTINATION "${concrete_package_dir}")
+
+if(CONCRETE_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+if(CONCRETE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

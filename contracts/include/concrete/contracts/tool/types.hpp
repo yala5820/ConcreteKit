@@ -2,6 +2,7 @@
 
 #include <concrete/contracts/core/error.hpp>
 #include <concrete/contracts/core/operation.hpp>
+#include <concrete/contracts/telemetry/trace.hpp>
 
 #include <optional>
 #include <string>
@@ -39,6 +40,7 @@ struct ToolCall {
     std::optional<std::string> idempotency_key;
     core::Deadline deadline;
     core::CancelToken cancel_token;
+    std::optional<telemetry::TraceContext> trace{};
 };
 
 struct OperationReceipt {

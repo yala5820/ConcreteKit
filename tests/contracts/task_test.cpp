@@ -106,7 +106,7 @@ CK_TEST(CoreTask, SnapshotOwnsOneRevisionAndCompactProgress) {
     Task task;
     CK_EXPECT_EQ(task.state, TaskState::Pending);
     CK_EXPECT_EQ(task.mode, ExecutionMode::Loop);
-    CK_EXPECT_FALSE(task.plan_revision);
+    CK_EXPECT_FALSE(task.plan_revision || task.terminal_error || task.cancel_reason || task.allow_cloud_upload);
     task.task_id = TaskId{"child"};
     task.parent_task_id = TaskId{"parent"};
     task.session_id = SessionId{"session"};
@@ -148,4 +148,15 @@ CK_TEST(CoreTask, SnapshotOwnsOneRevisionAndCompactProgress) {
     CK_EXPECT_EQ(frozen.last_observation->goal_revision, GoalRevision{3});
     CK_EXPECT_TRUE(frozen.last_observation->is_late);
     CK_EXPECT_EQ(snapshot.remaining_budget().steps, 3u);
+}
+
+CK_TEST(TaskSnapshot, RetainsFailureDetails) {
+    Task failed;
+    failed.state = TaskState::Failed;
+    failed.terminal_error = Error{ErrorCode::BackendError, "operation failed"};
+    const TaskSnapshot snapshot{failed};
+    failed.terminal_error.reset();
+    CK_ASSERT_TRUE(snapshot.task().terminal_error);
+    CK_EXPECT_EQ(snapshot.task().terminal_error->code, ErrorCode::BackendError);
+    CK_EXPECT_FALSE(snapshot.task().cancel_reason);
 }

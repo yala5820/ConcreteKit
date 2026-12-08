@@ -36,6 +36,9 @@ struct UpdateGoalRequest {
     std::optional<core::GoalRevision> expected_goal_revision;
 };
 
+// ConfirmationPrompt carries task_id and operation_id in the directive envelope.
+// Its object payload contains string fields prompt_id, goal_revision (unsigned
+// decimal) and prompt (display text). Echo the binding in the typed reply.
 struct ConfirmationReply {
     core::TaskId task_id;
     core::OperationId operation_id;
@@ -43,6 +46,8 @@ struct ConfirmationReply {
     // Host-issued ID carried by the ConfirmationPrompt payload. Resolve the
     // pending action and recheck its binding, approver and expiry at submission.
     core::EventId prompt_id;
+    // The trusted host authenticates the caller and binds ConfirmationRecord::approved_by
+    // to that principal. Reply data alone cannot establish the approver's identity.
     bool approved = false;
 };
 

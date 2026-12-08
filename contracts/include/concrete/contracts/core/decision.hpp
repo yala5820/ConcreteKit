@@ -25,6 +25,11 @@ struct ToolCallProposal {
     std::string tool_id;
     Value arguments;
     std::optional<ToolSnapshotVersion> tool_snapshot_version;
+    // Preserve ModelToolCall::call_id for Message::tool_call_id, including batch items.
+    // For a direct rule or pipeline call the host may generate the ID at dispatch.
+    std::optional<std::string> model_call_id{};
+    // Identifies the inference that was shown the frozen tool set.
+    std::optional<OperationId> source_inference_operation_id{};
 };
 
 struct WorkflowProposal {

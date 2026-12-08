@@ -54,7 +54,9 @@ public:
     // Recheck token budget, data permissions, required constraints and final cache identity.
     virtual BeforeInferencePatch before_inference(const core::TaskSnapshot&, const model::ModelRequest&) { return {}; }
     virtual AfterInferenceOutcome after_inference(const core::TaskSnapshot&, const model::ModelResponse&) { return {}; }
-    virtual BeforeActionVerdict before_action(const core::TaskSnapshot&, const tool::ToolCall&) { return {}; }
+    // On resume, evaluate the approval against the current binding and conditions.
+    virtual BeforeActionVerdict before_action(const core::TaskSnapshot&, const tool::ToolCall&,
+                                              const std::optional<tool::ConfirmationRecord>&) { return {}; }
     virtual AfterActionPatch after_action(const core::TaskSnapshot&, const tool::OperationReceipt&,
                                           const std::optional<tool::ModelToolView>&) { return {}; }
     // An absent assessment abstains. Additional checks cannot override the

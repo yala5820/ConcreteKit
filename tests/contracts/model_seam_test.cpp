@@ -101,7 +101,7 @@ class StubRouter final : public IModelRouter {
 public:
     core::Result<RouteDecision> route(const RoutingContext& context) const override {
         using Route = core::Result<RouteDecision>;
-        if (context.requires_vision && !context.allow_cloud) {
+        if (context.requires_vision && !context.allow_cloud_upload) {
             return Route::failure({core::ErrorCode::PermissionDenied, "vision requires cloud permission"});
         }
         if (context.requires_vision && !context.network_available) {
@@ -260,14 +260,17 @@ CK_TEST(ModelRouter, CloudSelectionAndFallbackRequirePermissionAndNetwork) {
     StubRouter stub;
     const IModelRouter& router = stub;
     RoutingContext context;
-    CK_EXPECT_FALSE(context.allow_cloud || context.network_available);
+    CK_EXPECT_FALSE(context.allow_cloud_upload || context.network_available);
     CK_EXPECT_FALSE(context.estimated_input_tokens);
     CK_EXPECT_EQ(context.resource_pressure, ResourcePressure::Unknown);
     CK_EXPECT_EQ(context.priority, core::TaskPriority::Normal);
     CK_EXPECT_EQ(context.mode, core::ExecutionMode::Loop);
     for (bool consent : {false, true}) {
         for (bool online : {false, true}) {
-            context.allow_cloud = consent;
+            core::Task task;
+            task.allow_cloud_upload = consent;
+            const core::TaskSnapshot snapshot{task};
+            context.allow_cloud_upload = snapshot.task().allow_cloud_upload;
             context.network_available = online;
             context.requires_vision = false;
             const auto local = router.route(context);

@@ -3,6 +3,8 @@
 #include <concrete/contracts/core/result.hpp>
 #include <concrete/contracts/session/session_event.hpp>
 
+#include <vector>
+
 namespace concrete::session {
 
 class ISessionEventLog {

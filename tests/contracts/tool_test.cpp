@@ -3,6 +3,7 @@
 #include <concrete/contracts/tool/registry.hpp>
 
 #include "ck_test.hpp"
+#include "sample_tool_pipeline.hpp"
 
 #include <algorithm>
 #include <array>
@@ -153,19 +154,10 @@ struct Catalog final : IToolRegistry {
     }
 };
 
-struct Interlock final : ISecurityGuard {
-    std::string_view name() const noexcept override { return "ready"; }
-    GuardVerdict evaluate(const GuardContext& input) const override {
-        const auto it = input.environment_facts.find("ready");
-        const bool ready = it != input.environment_facts.end() && it->second == core::Value{true};
-        return {ready ? Kind::Abstain : Kind::Deny, std::string(name()), "sample readiness", {}, {}};
-    }
-};
-
 struct ReadExecutor final : IToolExecutor {
     unsigned calls = 0;
     void request_cancel(const core::OperationId&) noexcept override {}
-    core::Result<OperationReceipt> execute(const ToolCall& call) override {
+    core::Result<OperationReceipt> execute(const ToolCall& call, IToolReceiptSink*) override {
         ++calls;
         OperationReceipt receipt{call.operation_id, call.call_id, call.tool_id, call.tool_version,
             core::OperationStatus::Succeeded, "private sample", {}, {core::ArtifactId{"sample"}},
@@ -174,37 +166,12 @@ struct ReadExecutor final : IToolExecutor {
     }
 };
 
-class SamplePipeline final : public IToolPipeline {
-public:
-    SamplePipeline(IToolExecutor& executor, const ISecurityGuard& guard) : executor_(executor), guard_(guard) {}
-    std::vector<std::string> permissions;
-    core::Result<ToolExecutionResult> invoke(const ToolCall& call, const ToolSnapshot& tools,
-            const core::TaskSnapshot& task, const std::optional<ConfirmationRecord>& confirmation) override {
-        using Result = core::Result<ToolExecutionResult>;
-        const auto* binding = tools.find(call.tool_id);
-        if (!binding || binding->tool_version != call.tool_version || tools.version() != call.tool_snapshot_version ||
-            task.task().task_id != call.task_id || task.task().goal_revision != call.goal_revision) {
-            return Result::failure({core::ErrorCode::VersionMismatch, "stale binding"});
-        }
-        const GuardContext context{call, *binding, task, permissions, task.task().facts, confirmation};
-        const bool authorized = std::find(permissions.begin(), permissions.end(), "view") != permissions.end();
-        const bool bound = call.arguments == core::Value(core::Value::Object{}) && call.host_bound_arguments.empty();
-        const auto outcome = aggregate_guard_verdicts(authorized, bound,
-            binding->confirmation_policy == ToolConfirmationPolicy::None, {guard_.evaluate(context)});
-        if (outcome.kind != Kind::Allow) return Result::failure({outcome.error_code, "not dispatched"});
-        auto receipt = executor_.execute(call);
-        if (!receipt.ok()) return Result::failure(receipt.error());
-        ModelToolView view{call.call_id, call.tool_id, {}, {}, false, true,
-                           core::Error{core::ErrorCode::BackendError, "renderer unavailable"}};
-        return Result::success({std::move(receipt).value(), outcome, std::move(view)});
-    }
-private:
-    IToolExecutor& executor_;
-    const ISecurityGuard& guard_;
-};
 }  // namespace
 
 CK_TEST(ToolPipeline, VisibilityIsSeparateFromAuthorizationAndRendering) {
+    const ToolExecutionResult initial{};
+    CK_EXPECT_EQ(initial.status, ToolInvocationStatus::Rejected);
+    CK_EXPECT_FALSE(initial.confirmation_prompt || initial.receipt || initial.model_view);
     Catalog catalog;
     const IToolRegistry& registry = catalog;
     auto hidden = registry.snapshot({});
@@ -216,7 +183,7 @@ CK_TEST(ToolPipeline, VisibilityIsSeparateFromAuthorizationAndRendering) {
     const auto& tools = visible.value();
     core::Task task;
     task.task_id = core::TaskId{"task"};
-    task.facts["ready"] = true;
+    task.state = core::TaskState::Running;
     const core::TaskSnapshot snapshot{task};
     ToolCall call;
     call.call_id = "call";
@@ -226,32 +193,46 @@ CK_TEST(ToolPipeline, VisibilityIsSeparateFromAuthorizationAndRendering) {
     call.operation_id = core::OperationId{"operation"};
     call.task_id = task.task_id;
     call.arguments = core::Value::Object{};
-    Interlock interlock;
+    call.host_bound_arguments["device"] = "probe";
+    concrete::test::ReadyGuard interlock;
+    concrete::decision::ILifecycleHook hook;
     ReadExecutor executor;
-    SamplePipeline sample(executor, interlock);
+    concrete::test::SamplePipeline sample(executor, interlock, hook);
     IToolPipeline& pipeline = sample;
-    auto outcome = pipeline.invoke(call, tools, snapshot, {});
-    CK_ASSERT_TRUE(!outcome.ok());
-    CK_EXPECT_EQ(outcome.error().code, core::ErrorCode::PermissionDenied);
-    sample.permissions = {"view"};
-    task.facts["ready"] = false;
-    outcome = pipeline.invoke(call, tools, core::TaskSnapshot{task}, {});
-    CK_ASSERT_TRUE(!outcome.ok());
-    CK_EXPECT_EQ(outcome.error().code, core::ErrorCode::GuardRejected);
+    std::vector<std::string> permissions;
+    core::Value::Object facts{{"ready", true}};
+    const std::optional<ConfirmationRecord> confirmation;
+    SubmissionContext live{snapshot, tools, permissions, facts, confirmation, {}};
+    auto outcome = pipeline.invoke(call, tools, live);
+    CK_ASSERT_TRUE(outcome.ok());
+    CK_EXPECT_EQ(outcome.value().status, ToolInvocationStatus::Rejected);
+    CK_EXPECT_FALSE(outcome.value().receipt || outcome.value().confirmation_prompt);
+    CK_EXPECT_EQ(outcome.value().guard_outcome.error_code, core::ErrorCode::PermissionDenied);
+    permissions = {"view"};
+    facts["ready"] = false;
+    outcome = pipeline.invoke(call, tools, live);
+    CK_ASSERT_TRUE(outcome.ok());
+    CK_EXPECT_EQ(outcome.value().status, ToolInvocationStatus::Rejected);
+    CK_EXPECT_EQ(outcome.value().guard_outcome.error_code, core::ErrorCode::GuardRejected);
     CK_EXPECT_EQ(executor.calls, 0u);
-    outcome = pipeline.invoke(call, tools, snapshot, {});
+    facts["ready"] = true;
+    outcome = pipeline.invoke(call, tools, live);
     CK_ASSERT_TRUE(outcome.ok());
     auto& result = outcome.value();
-    CK_ASSERT_TRUE(result.model_view && result.model_view->render_error);
+    CK_ASSERT_TRUE(result.receipt);
+    CK_EXPECT_EQ(result.status, ToolInvocationStatus::Executed);
+    // A subsequent rendering failure preserves the authoritative receipt.
+    result.model_view = ModelToolView{call.call_id, call.tool_id, {}, {}, false, true,
+        core::Error{core::ErrorCode::BackendError, "renderer unavailable"}};
     CK_EXPECT_EQ(result.guard_outcome.kind, Kind::Allow);
     result.model_view->structured_summary = "unavailable";
-    CK_EXPECT_EQ(result.receipt.operation_id, call.operation_id);
-    CK_EXPECT_EQ(result.receipt.status, core::OperationStatus::Succeeded);
-    CK_EXPECT_EQ(result.receipt.raw_output, core::Value{"private sample"});
-    CK_EXPECT_TRUE(result.receipt.backend_stopped_confirmed);
-    CK_EXPECT_FALSE(result.receipt.error);
+    CK_EXPECT_EQ(result.receipt->operation_id, call.operation_id);
+    CK_EXPECT_EQ(result.receipt->status, core::OperationStatus::Succeeded);
+    CK_EXPECT_EQ(result.receipt->raw_output, core::Value{"private sample"});
+    CK_EXPECT_TRUE(result.receipt->backend_stopped_confirmed);
+    CK_EXPECT_FALSE(result.receipt->error);
     call.tool_version = "3";
-    outcome = pipeline.invoke(call, tools, snapshot, {});
+    outcome = pipeline.invoke(call, tools, live);
     CK_ASSERT_TRUE(!outcome.ok());
     CK_EXPECT_EQ(outcome.error().code, core::ErrorCode::VersionMismatch);
     CK_EXPECT_EQ(executor.calls, 1u);

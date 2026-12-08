@@ -1,5 +1,7 @@
 #include <concrete/contracts/context/context_builder.hpp>
 
+#include <concrete/contracts/core/decision.hpp>
+
 #include "ck_test.hpp"
 
 #include <algorithm>
@@ -86,7 +88,7 @@ public:
                 ++result.dropped_history_events;
             }
         }
-        if (request.environment_state) {
+        if (request.environment_state && request.context_requirements == core::Value{"position"}) {
             const auto& state = *request.environment_state;
             auto pos = state.facts.find("position");
             if (pos != state.facts.end() && std::find(state.stale_keys.begin(), state.stale_keys.end(), "position") == state.stale_keys.end()) {
@@ -162,6 +164,9 @@ CK_TEST(ContextBuilder, ProjectsStablePrefixAndChecksBudgetAndDestination) {
     ContextBuildRequest request{core::TaskSnapshot{task}};
     CK_EXPECT_FALSE(request.allow_cloud_upload || request.cache_hint || request.max_input_tokens);
     CK_EXPECT_EQ(request.location, model::DeploymentLocation::Unknown);
+    CK_EXPECT_EQ(request.context_requirements.type(), core::Value::Type::Null);
+    const core::InferProposal proposal{"inspect", {}, "position"};
+    request.context_requirements = proposal.context_requirements;
     request.location = model::DeploymentLocation::OnDevice;
     tool::ToolDescriptor read;
     read.tool_id = "read";

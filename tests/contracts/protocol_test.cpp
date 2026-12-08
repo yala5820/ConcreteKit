@@ -74,6 +74,7 @@ CK_TEST(CoreOperation, SubmittedOperationAndLateReceiptStayCorrelated) {
 CK_TEST(CoreDecision, NineProposalsRetainStepAndBasis) {
     const InferProposal infer{"resolve goal", Value::Object{{"structured", true}}, "current facts"};
     const ToolCallProposal tool{"read", Value::Object{{"channel", 1}}, ToolSnapshotVersion{5}};
+    CK_EXPECT_FALSE(tool.model_call_id || tool.source_inference_operation_id);  // Direct host proposal.
     const WorkflowProposal workflow{"inspect", Value::Array{"sample"}};
     const BatchProposal batch{{tool, workflow}};
     DelegateProposal delegate;
@@ -151,7 +152,8 @@ CK_TEST(CoreEvent, OutputDirectivesCarryAddressAndPayload) {
     struct Row { K kind; Value payload; };
     const Row rows[] = {
         {K::TextDelta, "part"}, {K::FinalResponse, "answer"}, {K::StatusUpdate, "waiting"},
-        {K::ProgressUpdate, Value::Object{{"completed", 2}}}, {K::ConfirmationPrompt, "confirm?"},
+        {K::ProgressUpdate, Value::Object{{"completed", 2}}},
+        {K::ConfirmationPrompt, Value::Object{{"prompt_id", "p"}, {"goal_revision", "1"}, {"prompt", "confirm?"}}},
         {K::UserQuestion, "which sample?"}, {K::TaskFinished, Value::Object{{"success", true}}},
     };
     for (const auto& row : rows) {

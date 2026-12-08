@@ -29,6 +29,7 @@ struct ContextBuildRequest {
     std::vector<MemoryRecord> memory_records{};
     std::string inference_purpose{};
     model::OutputConstraint output_constraint{};
+    core::Value context_requirements{};  // From the accepted InferProposal.
 };
 
 struct ContextBuildResult {

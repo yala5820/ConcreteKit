@@ -1,6 +1,8 @@
 #pragma once
 
 #include <concrete/contracts/core/budget.hpp>
+#include <concrete/contracts/core/cancel.hpp>
+#include <concrete/contracts/core/error.hpp>
 #include <concrete/contracts/core/observation.hpp>
 
 #include <optional>
@@ -58,6 +60,9 @@ struct Task {
     Value::Object facts;
     std::vector<OperationSummary> in_flight;
     std::optional<ObservationSummary> last_observation;
+    bool allow_cloud_upload = false;
+    std::optional<Error> terminal_error{};
+    std::optional<CancelReason> cancel_reason{};
 };
 
 // Own the facts and compact progress records as of one scheduler step.

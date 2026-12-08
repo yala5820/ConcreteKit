@@ -24,12 +24,12 @@ struct RoutingContext {
     OutputConstraint output_constraint;
     bool requires_tools = false;
     bool requires_vision = false;
-    bool allow_cloud = false;
+    bool allow_cloud_upload = false;
     bool network_available = false;
     ResourcePressure resource_pressure = ResourcePressure::Unknown;
 
     // Permission and connectivity gate. The router still checks model suitability.
-    constexpr bool can_route_to_cloud() const noexcept { return allow_cloud && network_available; }
+    constexpr bool can_route_to_cloud() const noexcept { return allow_cloud_upload && network_available; }
 };
 
 // Selects a profile for one complete inference. Resource admission is a

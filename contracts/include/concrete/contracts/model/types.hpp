@@ -8,6 +8,7 @@
 #include <concrete/contracts/model/cache.hpp>
 #include <concrete/contracts/model/metrics.hpp>
 #include <concrete/contracts/model/output_constraint.hpp>
+#include <concrete/contracts/telemetry/trace.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -88,6 +89,7 @@ struct ModelRequest {
     std::optional<CacheHint> cache_hint;  // Absence grants no cross-task sharing.
     bool stream = false;
     bool allow_cloud_upload = false;
+    std::optional<telemetry::TraceContext> trace{};
 };
 
 enum class FinishReason { Unknown, Stop, ToolCalls, Length, ContentFiltered, Cancelled, TimedOut, Error };

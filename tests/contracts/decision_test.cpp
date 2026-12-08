@@ -26,8 +26,9 @@ public:
         }
         core::Decision step{core::StepId{"next"}, task.goal_revision, task.plan_revision, "check receipt",
                             core::WaitProposal{"receipt", task.deadline}};
-        if (input.last_tool_result && input.last_tool_result->receipt.status == core::OperationStatus::Succeeded) {
-            const auto& receipt = input.last_tool_result->receipt;
+        if (input.last_tool_result && input.last_tool_result->status == tool::ToolInvocationStatus::Executed &&
+            input.last_tool_result->receipt && input.last_tool_result->receipt->status == core::OperationStatus::Succeeded) {
+            const auto& receipt = *input.last_tool_result->receipt;
             step.proposal = core::CompleteProposal{receipt.raw_output, receipt.evidence_artifacts};
         }
         return Result::success(std::move(step));
@@ -65,7 +66,8 @@ public:
         mark(3);
         return {"normalized", {}};
     }
-    BeforeActionVerdict before_action(const core::TaskSnapshot&, const tool::ToolCall&) override {
+    BeforeActionVerdict before_action(const core::TaskSnapshot&, const tool::ToolCall&,
+                                     const std::optional<tool::ConfirmationRecord>&) override {
         mark(4);
         BeforeActionVerdict result;
         result.verdict.kind = id_ == 1 ? tool::GuardVerdictKind::Deny : tool::GuardVerdictKind::Allow;
@@ -118,7 +120,8 @@ CK_TEST(DecisionSeams, StaleResponseAndUncertainReceiptCannotComplete) {
     response.tool_snapshot_version = core::ToolSnapshotVersion{4};
     CK_EXPECT_FALSE(policy.decide(input).ok());
     response.tool_snapshot_version = input.tools.version();
-    input.last_tool_result->receipt.status = core::OperationStatus::Succeeded;
+    input.last_tool_result->status = tool::ToolInvocationStatus::Executed;
+    input.last_tool_result->receipt.emplace().status = core::OperationStatus::Succeeded;
     step = policy.decide(input);
     CK_ASSERT_TRUE(step.ok());
     CK_EXPECT_EQ(step.value().based_on_goal_revision, task.goal_revision);
@@ -131,7 +134,7 @@ CK_TEST(DecisionSeams, StaleResponseAndUncertainReceiptCannotComplete) {
     const auto incomplete = validator.validate(input.task, *proposal);
     CK_EXPECT_EQ(incomplete.status, CompletionStatus::NeedsMoreWork);
     CK_EXPECT_FALSE(incomplete.missing_evidence.empty());
-    input.last_tool_result->receipt.evidence_artifacts = {core::ArtifactId{"sample"}};
+    input.last_tool_result->receipt->evidence_artifacts = {core::ArtifactId{"sample"}};
     const auto evidenced = policy.decide(input);
     CK_ASSERT_TRUE(evidenced.ok());
     const auto* complete = std::get_if<core::CompleteProposal>(&evidenced.value().proposal);
@@ -150,7 +153,7 @@ CK_TEST(DecisionHooks, DefaultsAreNeutral) {
     CK_EXPECT_TRUE(request.additional_messages.empty() && !request.output_constraint);
     const auto response = hook.after_inference(task, {});
     CK_EXPECT_FALSE(response.normalized_text || response.rejection);
-    auto action = hook.before_action(task, {});
+    auto action = hook.before_action(task, {}, {});
     CK_EXPECT_EQ(action.verdict.kind, tool::GuardVerdictKind::Abstain);
     CK_EXPECT_FALSE(action.arguments_modified());
     action.revised_arguments = core::Value{};
@@ -174,7 +177,7 @@ CK_TEST(DecisionHooks, StaticOrderAndTypedAuthorityAtAllEightBoundaries) {
     call.arguments = core::Value::Object{{"target", "original"}};
     std::vector<tool::GuardVerdict> verdicts;
     for (auto* hook : hooks) {
-        const auto patch = hook->before_action(task, call);
+        const auto patch = hook->before_action(task, call, {});
         CK_EXPECT_EQ(patch.arguments_modified(), hook == &second);
         verdicts.push_back(patch.verdict);
     }

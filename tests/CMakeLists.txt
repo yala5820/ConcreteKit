@@ -38,6 +38,15 @@ target_link_libraries(ck_test_core PRIVATE ConcreteKit::contracts)
 concrete_compiler_flags(ck_test_core)
 add_test(NAME contracts.core COMMAND ck_test_core)
 
+add_executable(ck_test_model
+    contracts/model_types_test.cpp
+    contracts/model_seam_test.cpp
+    support/ck_test_main.cpp)
+target_include_directories(ck_test_model PRIVATE support)
+target_link_libraries(ck_test_model PRIVATE ConcreteKit::contracts)
+concrete_compiler_flags(ck_test_model)
+add_test(NAME contracts.model COMMAND ck_test_model)
+
 add_component_smoke(api api/api_info_test.cpp)
 add_component_smoke(runtime runtime/runtime_info_test.cpp)
 if(CONCRETE_BUILD_RUNTIME_PIPELINE)

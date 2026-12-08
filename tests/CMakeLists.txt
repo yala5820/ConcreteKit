@@ -27,25 +27,43 @@ check_component_links(concrete_contracts)
 check_component_links(concrete_api ConcreteKit::contracts)
 check_component_links(concrete_runtime ConcreteKit::contracts Threads::Threads)
 add_component_smoke(contracts contracts/version_test.cpp)
-add_executable(ck_test_core
+function(add_contract_test suite)
+    set(target ck_test_${suite})
+    add_executable(${target} ${ARGN} support/ck_test_main.cpp)
+    target_include_directories(${target} PRIVATE support)
+    target_link_libraries(${target} PRIVATE ConcreteKit::contracts)
+    concrete_compiler_flags(${target})
+    add_test(NAME contracts.${suite} COMMAND ${target})
+endfunction()
+
+add_contract_test(core
     contracts/primitives_test.cpp
     contracts/value_result_test.cpp
     contracts/task_test.cpp
-    contracts/protocol_test.cpp
-    support/ck_test_main.cpp)
-target_include_directories(ck_test_core PRIVATE support)
-target_link_libraries(ck_test_core PRIVATE ConcreteKit::contracts)
-concrete_compiler_flags(ck_test_core)
-add_test(NAME contracts.core COMMAND ck_test_core)
-
-add_executable(ck_test_model
+    contracts/protocol_test.cpp)
+add_contract_test(model
     contracts/model_types_test.cpp
-    contracts/model_seam_test.cpp
-    support/ck_test_main.cpp)
-target_include_directories(ck_test_model PRIVATE support)
-target_link_libraries(ck_test_model PRIVATE ConcreteKit::contracts)
-concrete_compiler_flags(ck_test_model)
-add_test(NAME contracts.model COMMAND ck_test_model)
+    contracts/model_seam_test.cpp)
+add_contract_test(tool contracts/tool_test.cpp)
+add_contract_test(session_context contracts/session_test.cpp contracts/context_test.cpp)
+add_contract_test(decision contracts/decision_test.cpp)
+
+# Compile each public header on its own, also in the no-exceptions build.
+set(contract_include "${PROJECT_SOURCE_DIR}/contracts/include")
+foreach(domain IN ITEMS tool session context decision)
+    file(GLOB headers CONFIGURE_DEPENDS RELATIVE "${contract_include}"
+        "${contract_include}/concrete/contracts/${domain}/*.hpp")
+    foreach(header IN LISTS headers)
+        get_filename_component(stem "${header}" NAME_WE)
+        set(probe "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${domain}_${stem}.cpp")
+        file(GENERATE OUTPUT "${probe}" CONTENT "#include <${header}>\n")
+        list(APPEND header_checks "${probe}")
+    endforeach()
+endforeach()
+add_library(ck_test_contract_headers OBJECT ${header_checks})
+set_target_properties(ck_test_contract_headers PROPERTIES UNITY_BUILD OFF)
+target_link_libraries(ck_test_contract_headers PRIVATE ConcreteKit::contracts)
+concrete_compiler_flags(ck_test_contract_headers)
 
 add_component_smoke(api api/api_info_test.cpp)
 add_component_smoke(runtime runtime/runtime_info_test.cpp)

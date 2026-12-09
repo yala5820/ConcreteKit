@@ -72,6 +72,36 @@ set_target_properties(concrete_resource PROPERTIES POSITION_INDEPENDENT_CODE ON)
 concrete_compiler_flags(concrete_resource)
 concrete_export_component(resource PUBLIC modules/resource/include)
 
+add_library(concrete_model STATIC
+    modules/model/exchange.cpp
+    modules/model/json.cpp
+    modules/model/openai_request.cpp
+    modules/model/openai_response.cpp
+    modules/model/openai_http_provider.cpp
+    modules/model/replay_model_provider.cpp
+    modules/model/local_engine_boundary.cpp
+    modules/model/inference_service.cpp)
+target_link_libraries(concrete_model PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
+target_compile_definitions(concrete_model PRIVATE CONCRETE_LLAMA_CPP_ENABLED=$<BOOL:${CONCRETE_ENABLE_LLAMA_CPP}>)
+set_target_properties(concrete_model PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_model)
+concrete_export_component(model PUBLIC modules/model/include)
+
+add_library(concrete_routing STATIC
+    modules/routing/model_router.cpp)
+target_link_libraries(concrete_routing PUBLIC ConcreteKit::contracts)
+set_target_properties(concrete_routing PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_routing)
+concrete_export_component(routing PUBLIC modules/routing/include)
+
+add_library(concrete_decision STATIC
+    modules/decision/react_decision_policy.cpp
+    modules/decision/completion_validators.cpp)
+target_link_libraries(concrete_decision PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
+set_target_properties(concrete_decision PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_decision)
+concrete_export_component(decision PUBLIC modules/decision/include)
+
 add_library(concrete_runtime STATIC
     runtime/runtime_info.cpp
     runtime/task/operation_tracker.cpp

@@ -71,16 +71,20 @@ struct Context {
     std::map<OperationId, Flight> flights;
     std::optional<Prompt> prompt;
     std::optional<EventId> timer;
+    Deadline wait_deadline;
     std::optional<std::string> wait_signal;
     bool awaiting_input = false;
+    bool yielding = false;
     std::optional<EventId> retry;
     std::optional<Value::Array> batch_results;
 };
 }
 
 struct LoopCore::Impl {
-    explicit Impl(LoopDependencies deps) : deps(std::move(deps)), hooks(std::move(this->deps.hooks)) {}
-    LoopDependencies deps;
+    Impl(StepDriverDependencies deps, DriverStepFn step)
+        : deps(std::move(deps)), next_step(std::move(step)), hooks(std::move(this->deps.hooks)) {}
+    StepDriverDependencies deps;
+    DriverStepFn next_step;
     HookChain hooks;
     // Only lookup and trusted reply exchange need a lock. The task strand owns Context.
     std::mutex mutex;
@@ -186,6 +190,7 @@ void LoopCore::Impl::Turn::wait() {
     if (task.state() == TaskState::Running) (void)task.enter_waiting(now);
 }
 void LoopCore::Impl::Turn::timed_wait(Deadline deadline) {
+    ctx.wait_deadline = deadline;
     auto delay = deadline.remaining(now);
     wait();
     if (!delay || !loop.deps.schedule_timer) return;
@@ -214,6 +219,9 @@ void LoopCore::Impl::Turn::reject(Error error, bool recoverable) {
     task.record_decision_rejection();
     if (!recoverable) { fail(std::move(error)); return; }
     task.record_retry();
+    ctx.awaiting_input = false;
+    ctx.wait_signal.reset();
+    ctx.timer.reset();
     if (!allowed()) return;
     auto e = event_for(id, EventKind::ExternalSignal);
     e.event_id = EventId{next_id()};
@@ -305,8 +313,9 @@ void LoopCore::Impl::Turn::answer(const Event& event) {
     const auto* revision = field(event, "goal_revision");
     const auto* approved_value = field(event, "approved");
     const auto* approved = approved_value ? approved_value->get_if<bool>() : nullptr;
-    if (event.operation_id != pending.operation || !prompt_id || *prompt_id != Value{pending.id.value} ||
-        !revision || *revision != Value{std::to_string(ctx.revision.value())} || !approved) {
+    const bool resuming = event.kind == EventKind::ResumeRequested;
+    if (!resuming && (event.operation_id != pending.operation || !prompt_id || *prompt_id != Value{pending.id.value} ||
+        !revision || *revision != Value{std::to_string(ctx.revision.value())} || !approved)) {
         wait();
         return;
     }
@@ -316,7 +325,7 @@ void LoopCore::Impl::Turn::answer(const Event& event) {
         auto it = loop.issued.find(id);
         if (it != loop.issued.end() && it->second.id == pending.id) record = it->second.answer;
     }
-    if (!record || record->approved != *approved) { wait(); return; }
+    if (!record || (!resuming && record->approved != *approved)) { wait(); return; }
     if (!record->approved) { reject({ErrorCode::GuardRejected, "Confirmation declined"}); return; }
     drain_actions(std::move(record));
 }
@@ -386,6 +395,7 @@ bool LoopCore::Impl::Turn::submit(Action& action, std::optional<tool::Confirmati
             }
         }
         call.emplace();
+        call->trace = task.operation_trace(op, now);
         call->call_id = call_id.value_or(op.operation_id.value);
         call->tool_id = proposal->tool_id;
         if (binding) {
@@ -416,6 +426,7 @@ bool LoopCore::Impl::Turn::submit(Action& action, std::optional<tool::Confirmati
         if (remaining && pending >= *remaining) { fail({ErrorCode::BudgetExhausted, "Inference budget exhausted"}); return false; }
         model_request.emplace();
         auto& request = *model_request;
+        request.trace = task.operation_trace(op, now);
         request.task_id = id;
         request.session_id = snap.task().session_id;
         request.request_id = model::ModelRequestId{op.operation_id.value};
@@ -703,9 +714,21 @@ void LoopCore::Impl::Turn::decide() {
         (!active || ctx.response->tool_snapshot_version != active->version())) ctx.response.reset();
     decision::DecisionInput input{decision_snapshot, ctx.response, ctx.observation, ctx.tool_result,
                                   active.value_or(tool::ToolSnapshot{})};
-    auto proposed = loop.deps.decision_policy.decide(input);
+    auto proposed = loop.next_step(task, input, now);
     if (!proposed.ok()) { reject(proposed.error()); return; }
-    auto decision = std::move(proposed).value();
+    if (const auto* local = std::get_if<YieldStep>(&proposed.value())) {
+        task.record_action_fingerprint(local->fingerprint);
+        if (!allowed()) return;
+        auto e = event_for(id, EventKind::ExternalSignal);
+        e.event_id = EventId{next_id()};
+        if (ctx.finished) return;
+        ctx.retry = e.event_id;
+        ctx.yielding = true;
+        wait();
+        if (!loop.deps.event_sink.post_event(std::move(e))) fail({ErrorCode::QueueFull, "Cannot enqueue local step"});
+        return;
+    }
+    auto decision = std::get<Decision>(std::move(proposed).value());
     auto valid = task.validate_decision(decision);
     if (!valid.ok()) { reject(valid.error()); return; }
     task.record_action_fingerprint(detail::action_fingerprint(decision));
@@ -787,6 +810,7 @@ void LoopCore::Impl::Turn::run(const Event& event) {
         ctx.observation.reset();
         ctx.timer.reset();
         ctx.retry.reset();
+        ctx.yielding = false;
         ctx.batch_results.reset();
     }
     if (!allowed()) return;
@@ -794,8 +818,14 @@ void LoopCore::Impl::Turn::run(const Event& event) {
     if (task.state() != TaskState::Running) return;
     if (!allowed()) return;
     if (goal_changed) { decide(); return; }
+    if (ctx.yielding) {
+        const bool continuation = event.kind == EventKind::ExternalSignal && event.source == EventSource::Runtime &&
+                                  ctx.retry == event.event_id;
+        if (!continuation && event.kind != EventKind::ResumeRequested) { wait(); return; }
+        ctx.yielding = false;
+    }
     if (ctx.prompt) {
-        if (event.kind == EventKind::UserConfirmation) answer(event);
+        if (event.kind == EventKind::UserConfirmation || event.kind == EventKind::ResumeRequested) answer(event);
         else wait();
         return;
     }
@@ -804,7 +834,12 @@ void LoopCore::Impl::Turn::run(const Event& event) {
         event.event_id != ctx.timer) { wait(); return; }
     if (event.kind == EventKind::ExternalSignal && event.source == EventSource::Runtime &&
         event.event_id.value.rfind(id.value + "/loop/", 0) == 0 && event.event_id != ctx.retry) { wait(); return; }
-    if (ctx.awaiting_input && event.kind == EventKind::ExternalSignal) { wait(); return; }
+    // A receipt can reconcile a prior step while this step awaits interaction.
+    // Audit it above and keep the current wait until its own condition is met.
+    const bool timeout = (event.kind == EventKind::TimerFired && ctx.timer == event.event_id) ||
+        (event.kind == EventKind::ResumeRequested && ctx.wait_deadline.is_expired(now));
+    if (ctx.awaiting_input && event.kind != EventKind::UserInput && !timeout) { wait(); return; }
+    if (ctx.wait_signal && event.kind != EventKind::ExternalSignal && !timeout) { wait(); return; }
     if (ctx.wait_signal && !ctx.wait_signal->empty() && event.kind == EventKind::ExternalSignal) {
         const auto* payload = std::get_if<Value>(&event.payload);
         const auto* signal = field(event, "signal");
@@ -821,7 +856,16 @@ void LoopCore::Impl::Turn::run(const Event& event) {
     decide();
 }
 
-LoopCore::LoopCore(LoopDependencies deps) : impl_(std::make_unique<Impl>(std::move(deps))) {}
+LoopCore::LoopCore(LoopDependencies deps)
+    : LoopCore(std::move(static_cast<StepDriverDependencies&>(deps)),
+        [&policy = deps.decision_policy](TaskMachine&, const decision::DecisionInput& input, SteadyTimePoint) {
+            auto result = policy.decide(input);
+            return result.ok() ? Result<DriverStep>::success(std::move(result).value())
+                               : Result<DriverStep>::failure(result.error());
+        }) {}
+
+LoopCore::LoopCore(StepDriverDependencies deps, DriverStepFn step)
+    : impl_(std::make_unique<Impl>(std::move(deps), std::move(step))) {}
 LoopCore::~LoopCore() = default;
 
 void LoopCore::on_task_event(TaskMachine& task, const Event& event, SteadyTimePoint now) {

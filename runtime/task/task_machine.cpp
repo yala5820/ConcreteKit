@@ -44,6 +44,21 @@ TaskMachine::TaskMachine(TaskCreateParams params)
     task_.budget = params.budget;
     task_.allow_cloud_upload = params.allow_cloud_upload;
     task_.facts = std::move(params.initial_facts);
+    if (params.trace) {
+        trace_ = params.trace->child_span(telemetry::SpanId{task_.task_id.value}, created_at_);
+        trace_->session_id = task_.session_id;
+        trace_->task_id = task_.task_id;
+        trace_->step_id.reset();
+        trace_->operation_id.reset();
+    }
+}
+
+std::optional<telemetry::TraceContext> TaskMachine::operation_trace(const Operation& op, SteadyTimePoint now) const {
+    if (!trace_) return {};
+    auto span = trace_->child_span(telemetry::SpanId{op.operation_id.value}, now);
+    span.step_id = op.step_id;
+    span.operation_id = op.operation_id;
+    return span;
 }
 
 Duration TaskMachine::elapsed(SteadyTimePoint now) const {

@@ -50,6 +50,15 @@ struct TaskScheduler::State : std::enable_shared_from_this<State> {
         std::vector<Slot*> children;
         bool cancel_pending = false;
     };
+    static Result<std::unique_ptr<Slot>> make_slot(TaskCreateParams params, ITaskDriver& driver) {
+        using R = Result<std::unique_ptr<Slot>>;
+        const auto created = params.created_at;
+        CancelSource signal{params.parent_cancel.value_or(CancelToken{})};
+        params.parent_cancel = signal.token();
+        auto machine = TaskMachine::create(std::move(params));
+        if (!machine.ok()) return R::failure(machine.error());
+        return R::success(std::make_unique<Slot>(std::move(machine).value(), driver, std::move(signal), created));
+    }
     using Lock = std::unique_lock<std::mutex>;
     using TimerKey = std::pair<SteadyTimePoint, TimerId>;
 
@@ -330,12 +339,9 @@ Result<TaskId> TaskScheduler::register_task(TaskCreateParams params, ITaskDriver
     }
     auto id = params.task_id;
     if (s.find(id)) return R::failure({ErrorCode::InvalidArgument, "Duplicate task ID"});
-    const auto created = params.created_at;
-    CancelSource signal{params.parent_cancel.value_or(CancelToken{})};
-    params.parent_cancel = signal.token();
-    auto task = TaskMachine::create(std::move(params));
-    if (!task.ok()) return R::failure(task.error());
-    auto slot = std::make_unique<State::Slot>(std::move(task).value(), driver, std::move(signal), created);
+    auto made = State::make_slot(std::move(params), driver);
+    if (!made.ok()) return R::failure(made.error());
+    auto slot = std::move(made).value();
     if (parent) {
         parent->children.push_back(slot.get());
         parent->machine.record_subtask_spawned();
@@ -343,6 +349,97 @@ Result<TaskId> TaskScheduler::register_task(TaskCreateParams params, ITaskDriver
     }
     s.slots.emplace(id, std::move(slot));
     return R::success(std::move(id));
+}
+
+namespace {
+template<class T> void cap(std::optional<T>& value, const std::optional<T>& ceiling) {
+    if (ceiling && (!value || *ceiling < *value)) value = ceiling;
+}
+TaskBudget child_budget(TaskBudget requested, TaskBudget remaining) {
+    if (remaining.delegation_depth) --*remaining.delegation_depth;
+    for (auto member : {&TaskBudget::steps, &TaskBudget::inferences, &TaskBudget::input_tokens,
+                        &TaskBudget::output_tokens, &TaskBudget::total_tokens, &TaskBudget::retries,
+                        &TaskBudget::subtasks, &TaskBudget::delegation_depth}) {
+        cap(requested.*member, remaining.*member);
+    }
+    cap(requested.total_time, remaining.total_time);
+    return requested;
+}
+}
+
+Result<void> TaskScheduler::submit_tasks(std::vector<TaskSubmission> submissions, std::optional<DelegationGroup> group) {
+    using R = Result<void>;
+    if (submissions.empty() || (!group && submissions.size() != 1))
+        return R::failure({ErrorCode::InvalidArgument, "Expected a root task or a nonempty delegation group"});
+    auto& s = *state_;
+    const auto now = s.options.now();
+    State::Lock lock(s.mutex);
+    if (s.closed) return R::failure(closed_error());
+    // Reserve a worker before committing anything. ticket releases and reacquires
+    // the lock. All validation and publication below form a single transaction.
+    if (!s.ticket(lock) || s.closed) return R::failure(closed_error());
+    State::Slot* parent = nullptr;
+    std::optional<TaskSnapshot> live;
+    std::optional<telemetry::TraceContext> parent_trace;
+    if (group) {
+        parent = s.find(group->parent);
+        if (!parent) return R::failure(missing_task());
+        if (parent->owner != std::thread::id{} && parent->owner != std::this_thread::get_id())
+            return R::failure({ErrorCode::ResourceUnavailable, "Parent strand is busy", {}, true});
+        live = parent->machine.snapshot(now);
+        if (live->task().state != TaskState::Running || parent->token.is_cancelled())
+            return R::failure({ErrorCode::IllegalStateTransition, "Delegation requires a running parent"});
+        if (live->task().goal_revision != group->revision)
+            return R::failure({ErrorCode::VersionMismatch, "Delegation goal has changed"});
+        const auto* op = parent->machine.operations().find(group->operation);
+        if (!op || op->operation.kind != OperationKind::Delegate || op->has_terminal_receipt() ||
+            op->operation.goal_revision != group->revision)
+            return R::failure({ErrorCode::InvalidArgument, "Expected a current delegate operation"});
+        parent_trace = parent->machine.operation_trace(op->operation, now);
+        const auto& remaining = live->remaining_budget();
+        if ((remaining.delegation_depth && !*remaining.delegation_depth) ||
+            (remaining.subtasks && submissions.size() > *remaining.subtasks))
+            return R::failure({ErrorCode::BudgetExhausted, "Parent delegation budget exhausted"});
+        auto check = parent->machine.allow_advance(now);
+        if (!check.allowed) return R::failure(*check.stop_error);
+    }
+    std::map<TaskId, std::unique_ptr<State::Slot>> staged;
+    std::vector<TaskId> ids;
+    for (auto& submission : submissions) {
+        auto& p = submission.params;
+        const auto id = p.task_id;
+        if (s.find(id) || staged.count(id) || p.parent_task_id)
+            return R::failure({ErrorCode::InvalidArgument, "Duplicate task or conflicting parent"});
+        if (parent) {
+            p.parent_task_id = group->parent;
+            p.parent_cancel = parent->token;
+            p.trace = parent_trace;
+            p.session_id = live->task().session_id;
+            p.allow_cloud_upload = live->task().allow_cloud_upload;
+            p.deadline = live->task().deadline;
+            p.budget = child_budget(p.budget, live->remaining_budget());
+        }
+        auto slot = State::make_slot(std::move(p), submission.driver);
+        if (!slot.ok()) return R::failure(slot.error());
+        staged.emplace(id, std::move(slot).value());
+        ids.push_back(id);
+    }
+    if (group) {
+        auto joined = s.joins.register_group(group->parent, group->revision, group->operation, group->policy, ids);
+        if (!joined.ok()) return joined;
+    }
+    s.slots.merge(staged);
+    for (const auto& id : ids) {
+        auto* slot = s.find(id);
+        if (parent) {
+            parent->children.push_back(slot);
+            parent->machine.record_subtask_spawned();
+        }
+        s.push(*slot, {addressed(EventKind::TaskSubmitted, id)});
+    }
+    if (parent && parent->owner == std::thread::id{}) parent->published = parent->machine.snapshot(now);
+    s.wake_workers(lock, ids.size() - 1);
+    return R::success();
 }
 
 Result<void> TaskScheduler::register_subtask_group(const TaskId& parent_id, const OperationId& delegate_op_id,
@@ -476,17 +573,25 @@ void TaskScheduler::poll_timers(SteadyTimePoint now) {
     if (!state_->closed) state_->fire_due(lock, now);
 }
 
-void TaskScheduler::shutdown() noexcept {
+void TaskScheduler::shutdown() noexcept { (void)stop({}); }
+bool TaskScheduler::shutdown(CancelReason reason) noexcept { return stop(reason); }
+
+bool TaskScheduler::stop(std::optional<CancelReason> reason) noexcept {
     auto& s = *state_;
     {
         State::Lock lock(s.mutex);
+        if (reason) {
+            std::size_t tickets = 0;
+            for (auto& item : s.slots)
+                if (!item.second->published.task().parent_task_id) s.cancel_tree(*item.second, *reason, tickets);
+        }
         s.closed = true;
         s.timers.clear();
         s.timer_ids.clear();
         s.timer_changed.notify_one();
         s.changed.notify_all();
     }
-    if (State::driving) return;
+    if (State::driving) return false;
     std::call_once(s.timer_joined, [&] {
         if (s.timer_thread.joinable()) s.timer_thread.join();
     });
@@ -495,7 +600,7 @@ void TaskScheduler::shutdown() noexcept {
         // Finish running turns first. Concurrent shutdown callers must not
         // introduce parallel callbacks into a single-thread host during drain.
         s.changed.wait(lock, [&] { return !s.active && (!s.ready.empty() || !s.posting); });
-        if (s.ready.empty()) return;
+        if (s.ready.empty()) return true;
         lock.unlock();
         s.run_one(false);
         lock.lock();

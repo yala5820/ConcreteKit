@@ -75,12 +75,19 @@ function(add_header_checks target)
     add_library(${target} OBJECT ${header_checks})
     set_target_properties(${target} PROPERTIES UNITY_BUILD OFF)
     foreach(component IN LISTS ARGN)
+        if(component STREQUAL "api/runtime")
+            set(component agent_runtime)
+        elseif(component STREQUAL "runtime/pipeline")
+            set(component runtime_pipeline)
+        endif()
         target_link_libraries(${target} PRIVATE ConcreteKit::${component})
     endforeach()
     concrete_compiler_flags(${target})
 endfunction()
 add_header_checks(ck_test_contract_headers contracts api)
 add_header_checks(ck_test_runtime_headers runtime)
+add_header_checks(ck_test_agent_runtime_headers api/runtime)
+check_component_links(concrete_agent_runtime ConcreteKit::api ConcreteKit::runtime)
 
 add_executable(ck_test_runtime_task
     runtime/operation_tracker_test.cpp
@@ -112,7 +119,8 @@ set_tests_properties(runtime.loop PROPERTIES TIMEOUT 45)
 add_component_smoke(api api/api_info_test.cpp)
 add_component_smoke(runtime runtime/runtime_info_test.cpp)
 if(CONCRETE_BUILD_RUNTIME_PIPELINE)
-    check_component_links(concrete_runtime_pipeline ConcreteKit::contracts)
+    add_header_checks(ck_test_pipeline_headers runtime/pipeline)
+    check_component_links(concrete_runtime_pipeline ConcreteKit::contracts ConcreteKit::runtime)
     add_component_smoke(runtime_pipeline runtime/pipeline_info_test.cpp)
 endif()
 
@@ -121,3 +129,21 @@ add_test(NAME boundary.sdk COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/scripts/check_boundaries.py" --root "${PROJECT_SOURCE_DIR}")
 add_test(NAME boundary.selftest COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/boundary/test_check_boundaries.py")
+
+function(add_runtime_integration target suite source)
+    add_executable(${target} ${source} support/ck_test_main.cpp)
+    target_include_directories(${target} PRIVATE support)
+    target_link_libraries(${target} PRIVATE ${ARGN})
+    concrete_compiler_flags(${target})
+    add_test(NAME ${suite} COMMAND ${target})
+    set_tests_properties(${suite} PROPERTIES TIMEOUT 45)
+endfunction()
+
+add_runtime_integration(ck_test_agent_runtime runtime.agent_runtime runtime/agent_runtime_test.cpp ConcreteKit::agent_runtime)
+if(CONCRETE_BUILD_RUNTIME_PIPELINE)
+    add_runtime_integration(ck_test_pipeline runtime.pipeline runtime/pipeline_test.cpp
+        ConcreteKit::agent_runtime ConcreteKit::runtime_pipeline)
+    set(pipeline_symbols "-DPIPELINE=$<TARGET_FILE:concrete_runtime_pipeline>")
+endif()
+add_test(NAME runtime.symbol_isolation COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+    "-DBINARY=$<TARGET_FILE:ck_test_agent_runtime>" ${pipeline_symbols} -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime/check_symbols.cmake")

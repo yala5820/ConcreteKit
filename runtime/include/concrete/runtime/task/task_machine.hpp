@@ -2,6 +2,7 @@
 
 #include <concrete/contracts/core/decision.hpp>
 #include <concrete/contracts/core/event.hpp>
+#include <concrete/contracts/telemetry/trace.hpp>
 #include <concrete/runtime/task/operation_tracker.hpp>
 #include <concrete/runtime/task/runtime_control.hpp>
 
@@ -27,6 +28,7 @@ struct TaskCreateParams {
     core::SteadyTimePoint created_at = std::chrono::steady_clock::now();
     std::optional<core::CancelToken> parent_cancel;
     RuntimeControlPolicy control_policy;
+    std::optional<telemetry::TraceContext> trace{};
 };
 
 struct EventApplyResult {
@@ -59,6 +61,7 @@ public:
 
     core::Result<core::GoalRevision> update_goal(core::TaskGoal new_goal,
         std::optional<core::GoalRevision> expected_revision, core::SteadyTimePoint now);
+    std::optional<telemetry::TraceContext> operation_trace(const core::Operation&, core::SteadyTimePoint) const;
     void set_plan_revision(core::PlanRevision revision) { task_.plan_revision = revision; }
     void set_active_tool_snapshot(core::ToolSnapshotVersion version) { active_tool_snapshot_ = version; }
     core::Result<void> validate_decision(const core::Decision& decision) const;
@@ -87,6 +90,7 @@ private:
     void add_usage(std::uint64_t& counter, std::uint64_t amount, bool bounded);
 
     core::Task task_;
+    std::optional<telemetry::TraceContext> trace_;
     core::SteadyTimePoint created_at_;
     core::CancelSource task_cancel_;
     core::CancelSource generation_cancel_;

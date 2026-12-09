@@ -19,6 +19,17 @@ struct SchedulerOptions {
     bool background_timers = true;
 };
 
+struct TaskSubmission {
+    TaskCreateParams params;
+    std::reference_wrapper<ITaskDriver> driver;
+};
+struct DelegationGroup {
+    core::TaskId parent;
+    core::GoalRevision revision;
+    core::OperationId operation;
+    core::JoinPolicy policy;
+};
+
 // Executor and registered drivers are borrowed through shutdown. Keep the
 // executor accepting work until shutdown. Stop external callers before destruction.
 class TaskScheduler final : public IEventSink {
@@ -31,6 +42,9 @@ public:
     core::Result<core::TaskId> register_task(TaskCreateParams params, ITaskDriver& driver);
     core::Result<void> register_subtask_group(const core::TaskId& parent_id, const core::OperationId& delegate_op_id,
         core::JoinPolicy policy, std::vector<core::TaskId> child_ids);
+    // Atomically admit and enqueue a root task or an entire delegation group.
+    // Children inherit the live parent's cancellation, deadline and remaining budget.
+    core::Result<void> submit_tasks(std::vector<TaskSubmission>, std::optional<DelegationGroup> group = {});
     bool post_event(core::Event event) noexcept override;
 
     // Same-task calls from a driver are reentrant. External updates wait for
@@ -52,8 +66,11 @@ public:
     // final turns (including in manual mode). From a driver this only requests
     // closure; the owner completes shutdown outside callbacks before destruction.
     void shutdown() noexcept;
+    // Close intake and cancel active tasks. Returns true once all callbacks have drained.
+    bool shutdown(core::CancelReason reason) noexcept;
 
 private:
+    bool stop(std::optional<core::CancelReason>) noexcept;
     struct State;
     std::shared_ptr<State> state_;
 };

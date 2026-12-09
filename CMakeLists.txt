@@ -31,7 +31,11 @@ add_library(concrete_contracts INTERFACE)
 target_compile_features(concrete_contracts INTERFACE cxx_std_17)
 concrete_export_component(contracts INTERFACE contracts/include)
 
-add_library(concrete_runtime STATIC runtime/runtime_info.cpp)
+add_library(concrete_runtime STATIC
+    runtime/runtime_info.cpp
+    runtime/task/operation_tracker.cpp
+    runtime/task/runtime_control.cpp
+    runtime/task/task_machine.cpp)
 target_link_libraries(concrete_runtime PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
 set_target_properties(concrete_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 concrete_compiler_flags(concrete_runtime)

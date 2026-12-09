@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ConcreteKit LANGUAGES CXX)
+project(ConcreteKit VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -138,7 +138,11 @@ concrete_export_component(agent_runtime PUBLIC api/runtime/include)
 
 set(concrete_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ConcreteKit")
 install(EXPORT ConcreteKitTargets NAMESPACE ConcreteKit:: DESTINATION "${concrete_package_dir}")
-install(FILES cmake/ConcreteKitConfig.cmake DESTINATION "${concrete_package_dir}")
+include(CMakePackageConfigHelpers)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ConcreteKitConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+install(FILES cmake/ConcreteKitConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/ConcreteKitConfigVersion.cmake"
+    DESTINATION "${concrete_package_dir}")
 
 if(CONCRETE_BUILD_EXAMPLES)
     add_subdirectory(examples)

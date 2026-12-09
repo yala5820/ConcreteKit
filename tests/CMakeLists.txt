@@ -177,3 +177,19 @@ if(CONCRETE_BUILD_RUNTIME_PIPELINE)
 endif()
 add_test(NAME runtime.symbol_isolation COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
     "-DBINARY=$<TARGET_FILE:ck_test_agent_runtime>" ${pipeline_symbols} -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime/check_symbols.cmake")
+
+if(NOT TARGET minimal_agent_composition)
+    add_subdirectory(../examples/minimal_agent minimal_agent)
+endif()
+check_component_links(minimal_agent_composition ConcreteKit::agent_runtime ConcreteKit::governance
+    ConcreteKit::tools ConcreteKit::session ConcreteKit::context ConcreteKit::resource
+    ConcreteKit::model ConcreteKit::routing ConcreteKit::decision)
+add_runtime_integration(ck_test_integration_minimal_agent integration.minimal_agent
+    integration/minimal_agent_test.cpp minimal_agent_composition)
+if(TARGET concrete_minimal_agent)
+    add_test(NAME examples.minimal_agent_run COMMAND $<TARGET_FILE:concrete_minimal_agent>)
+    set(example_symbols "-DEXAMPLE=$<TARGET_FILE:concrete_minimal_agent>")
+endif()
+add_test(NAME integration.minimal_symbol_pruning COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}"
+    "-DBINARY=$<TARGET_FILE:ck_test_integration_minimal_agent>" "-DMODEL=$<TARGET_FILE:concrete_model>"
+    ${example_symbols} ${pipeline_symbols} -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/check_minimal_symbols.cmake")

@@ -47,6 +47,22 @@ set_target_properties(concrete_tools PROPERTIES POSITION_INDEPENDENT_CODE ON)
 concrete_compiler_flags(concrete_tools)
 concrete_export_component(tools PUBLIC modules/tools/include)
 
+add_library(concrete_session STATIC modules/session/append_only_session_log.cpp)
+target_link_libraries(concrete_session PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
+set_target_properties(concrete_session PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_session)
+concrete_export_component(session PUBLIC modules/session/include)
+
+add_library(concrete_context STATIC
+    modules/context/canonical.cpp
+    modules/context/token_estimator.cpp
+    modules/context/history.cpp
+    modules/context/default_context_builder.cpp)
+target_link_libraries(concrete_context PUBLIC ConcreteKit::contracts)
+set_target_properties(concrete_context PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_context)
+concrete_export_component(context PUBLIC modules/context/include)
+
 add_library(concrete_runtime STATIC
     runtime/runtime_info.cpp
     runtime/task/operation_tracker.cpp

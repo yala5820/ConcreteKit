@@ -35,7 +35,10 @@ add_library(concrete_runtime STATIC
     runtime/runtime_info.cpp
     runtime/task/operation_tracker.cpp
     runtime/task/runtime_control.cpp
-    runtime/task/task_machine.cpp)
+    runtime/task/task_machine.cpp
+    runtime/scheduler/executor.cpp
+    runtime/scheduler/subtask_join.cpp
+    runtime/scheduler/task_scheduler.cpp)
 target_link_libraries(concrete_runtime PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
 set_target_properties(concrete_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 concrete_compiler_flags(concrete_runtime)

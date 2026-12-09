@@ -92,6 +92,16 @@ target_link_libraries(ck_test_runtime_task PRIVATE ConcreteKit::runtime)
 concrete_compiler_flags(ck_test_runtime_task)
 add_test(NAME runtime.task COMMAND ck_test_runtime_task)
 
+add_executable(ck_test_runtime_scheduler
+    runtime/scheduler_test.cpp
+    runtime/scheduler_concurrency_test.cpp
+    support/ck_test_main.cpp)
+target_include_directories(ck_test_runtime_scheduler PRIVATE support)
+target_link_libraries(ck_test_runtime_scheduler PRIVATE ConcreteKit::runtime)
+concrete_compiler_flags(ck_test_runtime_scheduler)
+add_test(NAME runtime.scheduler COMMAND ck_test_runtime_scheduler)
+set_tests_properties(runtime.scheduler PROPERTIES TIMEOUT 45)
+
 add_component_smoke(api api/api_info_test.cpp)
 add_component_smoke(runtime runtime/runtime_info_test.cpp)
 if(CONCRETE_BUILD_RUNTIME_PIPELINE)

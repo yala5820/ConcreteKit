@@ -216,9 +216,27 @@ Result<EventApplyResult> TaskMachine::apply_event(const Event& event, SteadyTime
         // update_goal commits the typed goal and wakes an existing waiter.
         ready = before == TaskState::Running;
         break;
-    case EventKind::CancelRequested:
-        change = cancel(CancelReason::UserRequested, now);
+    case EventKind::CancelRequested: {
+        // A scheduler can signal its parent-linked source while a turn is in
+        // progress. The token inherits ParentCancelled; the runtime control
+        // event carries the original reason for the task's terminal record.
+        auto reason = CancelReason::UserRequested;
+        const auto* value = std::get_if<Value>(&event.payload);
+        const auto* encoded = value ? value->get_if<std::int64_t>() : nullptr;
+        const bool has_reason = event.source == EventSource::Runtime && encoded;
+        if (has_reason) {
+            if (*encoded < static_cast<int>(CancelReason::UserRequested) ||
+                *encoded > static_cast<int>(CancelReason::SystemShutdown)) {
+                return R::failure({ErrorCode::InvalidArgument, "Invalid task cancellation reason"});
+            }
+            reason = static_cast<CancelReason>(*encoded);
+        }
+        change = cancel(reason, now);
+        if (change.ok() && has_reason && task_.cancel_reason == CancelReason::ParentCancelled) {
+            task_.cancel_reason = reason;
+        }
         break;
+    }
     case EventKind::SuspendRequested:
         change = suspend(now);
         break;

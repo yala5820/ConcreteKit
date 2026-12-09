@@ -206,8 +206,12 @@ struct TaskScheduler::State : std::enable_shared_from_this<State> {
         } else {
             applied = machine.apply_event(event, now);
         }
-        if (applied.ok() && applied.value().can_advance && !slot.token.is_cancelled()) {
-            slot.driver.on_task_event(machine, event, now);
+        if (!applied.ok()) return;
+        const bool terminal_transition = applied.value().state_changed && is_terminal(machine.state());
+        const bool wants_terminal = slot.driver.wants_terminal_event();
+        const bool runnable = applied.value().can_advance && (wants_terminal || !slot.token.is_cancelled());
+        if (runnable || (terminal_transition && wants_terminal)) {
+            slot.driver.on_scheduled_event(machine, event, now, slot.signal.token());
         }
     }
 

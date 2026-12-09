@@ -102,6 +102,13 @@ concrete_compiler_flags(ck_test_runtime_scheduler)
 add_test(NAME runtime.scheduler COMMAND ck_test_runtime_scheduler)
 set_tests_properties(runtime.scheduler PROPERTIES TIMEOUT 45)
 
+add_executable(ck_test_runtime_loop runtime/loop_test.cpp runtime/hook_chain_test.cpp support/ck_test_main.cpp)
+target_include_directories(ck_test_runtime_loop PRIVATE support)
+target_link_libraries(ck_test_runtime_loop PRIVATE ConcreteKit::runtime)
+concrete_compiler_flags(ck_test_runtime_loop)
+add_test(NAME runtime.loop COMMAND ck_test_runtime_loop)
+set_tests_properties(runtime.loop PROPERTIES TIMEOUT 45)
+
 add_component_smoke(api api/api_info_test.cpp)
 add_component_smoke(runtime runtime/runtime_info_test.cpp)
 if(CONCRETE_BUILD_RUNTIME_PIPELINE)

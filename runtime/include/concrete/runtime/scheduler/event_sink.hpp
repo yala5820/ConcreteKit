@@ -20,6 +20,16 @@ public:
     // Post follow-up events via IEventSink. Never wait for I/O or child tasks,
     // retain the machine reference beyond the call, or throw from a callback.
     virtual void on_task_event(TaskMachine& task, const core::Event& event, core::SteadyTimePoint now) = 0;
+
+    // Opt in to a cleanup turn when applying an event makes the task terminal.
+    // The scheduler continues to audit late receipts on the task's strand.
+    virtual bool wants_terminal_event() const noexcept { return false; }
+
+    // The token preserves the initiating reason if cancellation races a runnable turn.
+    virtual void on_scheduled_event(TaskMachine& task, const core::Event& event,
+                                    core::SteadyTimePoint now, const core::CancelToken&) {
+        on_task_event(task, event, now);
+    }
 };
 
 }  // namespace concrete::runtime

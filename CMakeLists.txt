@@ -31,6 +31,22 @@ add_library(concrete_contracts INTERFACE)
 target_compile_features(concrete_contracts INTERFACE cxx_std_17)
 concrete_export_component(contracts INTERFACE contracts/include)
 
+add_library(concrete_governance STATIC governance/fingerprint.cpp governance/monotonic_guard.cpp)
+target_link_libraries(concrete_governance PUBLIC ConcreteKit::contracts)
+set_target_properties(concrete_governance PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_governance)
+concrete_export_component(governance PUBLIC governance/include)
+
+add_library(concrete_tools STATIC
+    modules/tools/static_tool_registry.cpp
+    modules/tools/schema_validator.cpp
+    modules/tools/tool_renderer.cpp
+    modules/tools/tool_pipeline.cpp)
+target_link_libraries(concrete_tools PUBLIC ConcreteKit::contracts ConcreteKit::governance PRIVATE Threads::Threads)
+set_target_properties(concrete_tools PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_tools)
+concrete_export_component(tools PUBLIC modules/tools/include)
+
 add_library(concrete_runtime STATIC
     runtime/runtime_info.cpp
     runtime/task/operation_tracker.cpp

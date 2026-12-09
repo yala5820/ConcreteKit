@@ -63,6 +63,15 @@ set_target_properties(concrete_context PROPERTIES POSITION_INDEPENDENT_CODE ON)
 concrete_compiler_flags(concrete_context)
 concrete_export_component(context PUBLIC modules/context/include)
 
+add_library(concrete_resource STATIC
+    modules/resource/device_profile_loader.cpp
+    modules/resource/profile_json.cpp
+    modules/resource/fixed_device_resource_manager.cpp)
+target_link_libraries(concrete_resource PUBLIC ConcreteKit::contracts PRIVATE Threads::Threads)
+set_target_properties(concrete_resource PROPERTIES POSITION_INDEPENDENT_CODE ON)
+concrete_compiler_flags(concrete_resource)
+concrete_export_component(resource PUBLIC modules/resource/include)
+
 add_library(concrete_runtime STATIC
     runtime/runtime_info.cpp
     runtime/task/operation_tracker.cpp
